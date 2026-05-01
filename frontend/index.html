@@ -1,0 +1,997 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>RTL2GDS · OpenLane Flow</title>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500;700&family=Syne:wght@400;600;700;800&display=swap" rel="stylesheet"/>
+<style>
+  :root {
+    --bg:       #0a0c0f;
+    --surface:  #111318;
+    --panel:    #161b22;
+    --border:   #21262d;
+    --border2:  #30363d;
+    --text:     #e6edf3;
+    --muted:    #7d8590;
+    --accent:   #00d4aa;
+    --accent2:  #58a6ff;
+    --warn:     #f0883e;
+    --danger:   #f85149;
+    --success:  #3fb950;
+    --mono:     'JetBrains Mono', monospace;
+    --sans:     'Syne', sans-serif;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: 13px;
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  /* Scanlines overlay */
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background: repeating-linear-gradient(0deg, transparent, transparent 2px, rgba(0,0,0,0.04) 2px, rgba(0,0,0,0.04) 4px);
+    pointer-events: none;
+    z-index: 1000;
+  }
+
+  /* ── HEADER ─────────────────────────────────────── */
+  header {
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    padding: 0 32px;
+    height: 56px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    position: sticky;
+    top: 0;
+    z-index: 100;
+  }
+
+  .logo {
+    font-family: var(--sans);
+    font-weight: 800;
+    font-size: 18px;
+    letter-spacing: -0.5px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .logo-chip {
+    width: 28px; height: 28px;
+    background: var(--accent);
+    border-radius: 4px;
+    display: grid;
+    place-items: center;
+  }
+  .logo-chip svg { width: 16px; height: 16px; fill: var(--bg); }
+  .logo-text { color: var(--text); }
+  .logo-sub { color: var(--accent); }
+
+  .header-right {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+
+  .status-dot {
+    width: 7px; height: 7px;
+    border-radius: 50%;
+    background: var(--success);
+    box-shadow: 0 0 6px var(--success);
+    animation: pulse 2s infinite;
+  }
+  @keyframes pulse {
+    0%,100%{ opacity:1; } 50%{ opacity:0.4; }
+  }
+
+  /* ── LAYOUT ─────────────────────────────────────── */
+  .layout {
+    display: grid;
+    grid-template-columns: 420px 1fr;
+    height: calc(100vh - 56px);
+  }
+
+  /* ── LEFT PANEL ──────────────────────────────────── */
+  .left-panel {
+    background: var(--surface);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .panel-tabs {
+    display: flex;
+    border-bottom: 1px solid var(--border);
+    background: var(--panel);
+  }
+  .tab {
+    padding: 10px 18px;
+    font-size: 11px;
+    font-family: var(--mono);
+    color: var(--muted);
+    cursor: pointer;
+    border-bottom: 2px solid transparent;
+    transition: all 0.15s;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+  }
+  .tab:hover { color: var(--text); }
+  .tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+
+  .tab-content { display: none; flex: 1; overflow-y: auto; padding: 20px; }
+  .tab-content.active { display: block; }
+
+  /* Form styles */
+  .field { margin-bottom: 18px; }
+  label {
+    display: block;
+    font-size: 10px;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin-bottom: 6px;
+  }
+  label span { color: var(--accent); margin-left: 4px; }
+
+  input, select, textarea {
+    width: 100%;
+    background: var(--panel);
+    border: 1px solid var(--border2);
+    border-radius: 6px;
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: 12px;
+    padding: 8px 12px;
+    outline: none;
+    transition: border-color 0.15s, box-shadow 0.15s;
+  }
+  input:focus, select:focus, textarea:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px rgba(0,212,170,0.1);
+  }
+
+  textarea.verilog-editor {
+    font-size: 12px;
+    line-height: 1.6;
+    resize: vertical;
+    min-height: 220px;
+    tab-size: 2;
+    background: #0d1117;
+  }
+
+  .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+
+  /* Quick examples */
+  .examples-label {
+    font-size: 10px;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin-bottom: 8px;
+  }
+  .example-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 16px;
+  }
+  .chip {
+    padding: 4px 10px;
+    border: 1px solid var(--border2);
+    border-radius: 20px;
+    font-size: 10px;
+    color: var(--muted);
+    cursor: pointer;
+    transition: all 0.15s;
+    background: var(--panel);
+  }
+  .chip:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+    background: rgba(0,212,170,0.07);
+  }
+
+  /* Run button */
+  .btn-run {
+    width: 100%;
+    padding: 12px;
+    background: var(--accent);
+    color: var(--bg);
+    border: none;
+    border-radius: 6px;
+    font-family: var(--sans);
+    font-weight: 700;
+    font-size: 13px;
+    letter-spacing: 0.5px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    transition: all 0.15s;
+    margin-top: 8px;
+  }
+  .btn-run:hover { background: #00bfa0; transform: translateY(-1px); }
+  .btn-run:active { transform: translateY(0); }
+  .btn-run:disabled { opacity: 0.4; cursor: not-allowed; transform: none; }
+  .btn-run .spinner {
+    width: 14px; height: 14px;
+    border: 2px solid rgba(0,0,0,0.3);
+    border-top-color: var(--bg);
+    border-radius: 50%;
+    animation: spin 0.7s linear infinite;
+    display: none;
+  }
+  .btn-run.loading .spinner { display: block; }
+
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* Jobs list */
+  .jobs-list { display: flex; flex-direction: column; gap: 8px; }
+  .job-card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px 14px;
+    cursor: pointer;
+    transition: all 0.15s;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .job-card:hover { border-color: var(--border2); }
+  .job-card.selected { border-color: var(--accent); background: rgba(0,212,170,0.05); }
+
+  .job-status-icon { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+  .job-status-icon.running { background: var(--warn); animation: pulse 1s infinite; }
+  .job-status-icon.done.success { background: var(--success); }
+  .job-status-icon.done.fail { background: var(--danger); }
+  .job-status-icon.error { background: var(--danger); }
+
+  .job-info { flex: 1; min-width: 0; }
+  .job-name { font-size: 12px; color: var(--text); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .job-meta { font-size: 10px; color: var(--muted); margin-top: 2px; }
+
+  .job-badge {
+    font-size: 9px;
+    padding: 2px 7px;
+    border-radius: 10px;
+    font-weight: 600;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+  }
+  .job-badge.running { background: rgba(240,136,62,0.15); color: var(--warn); }
+  .job-badge.success { background: rgba(63,185,80,0.15); color: var(--success); }
+  .job-badge.fail, .job-badge.error { background: rgba(248,81,73,0.15); color: var(--danger); }
+
+  .empty-jobs {
+    text-align: center;
+    padding: 40px 20px;
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.8;
+  }
+
+  /* ── RIGHT PANEL ─────────────────────────────────── */
+  .right-panel {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background: var(--bg);
+  }
+
+  .output-header {
+    padding: 12px 20px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: var(--surface);
+    flex-shrink: 0;
+  }
+  .output-title {
+    font-family: var(--sans);
+    font-weight: 700;
+    font-size: 13px;
+    color: var(--text);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .output-title .design-badge {
+    background: rgba(0,212,170,0.1);
+    color: var(--accent);
+    border: 1px solid rgba(0,212,170,0.3);
+    padding: 2px 8px;
+    border-radius: 4px;
+    font-size: 11px;
+    font-family: var(--mono);
+  }
+
+  .output-actions { display: flex; gap: 8px; }
+  .btn-sm {
+    padding: 5px 12px;
+    border: 1px solid var(--border2);
+    background: var(--panel);
+    color: var(--muted);
+    border-radius: 5px;
+    font-family: var(--mono);
+    font-size: 10px;
+    cursor: pointer;
+    transition: all 0.15s;
+    letter-spacing: 0.5px;
+  }
+  .btn-sm:hover { color: var(--text); border-color: var(--border2); }
+  .btn-sm.accent { border-color: var(--accent); color: var(--accent); background: rgba(0,212,170,0.07); }
+
+  /* Log terminal */
+  .log-area {
+    flex: 1;
+    overflow-y: auto;
+    padding: 16px 20px;
+    font-family: var(--mono);
+    font-size: 12px;
+    line-height: 1.7;
+    background: #0d1117;
+    white-space: pre-wrap;
+    word-break: break-all;
+  }
+  .log-area::-webkit-scrollbar { width: 6px; }
+  .log-area::-webkit-scrollbar-track { background: transparent; }
+  .log-area::-webkit-scrollbar-thumb { background: var(--border2); border-radius: 3px; }
+
+  .log-line { display: block; }
+  .log-line.info { color: #8b949e; }
+  .log-line.success { color: var(--success); font-weight: 500; }
+  .log-line.warning { color: var(--warn); }
+  .log-line.error { color: var(--danger); }
+  .log-line.step { color: var(--accent2); font-weight: 500; }
+  .log-line.prompt { color: var(--accent); }
+  .log-line.flow-start { color: #e2a663; }
+
+  /* Welcome screen */
+  .welcome {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 16px;
+    padding: 40px;
+    background: #0d1117;
+  }
+  .welcome-chip {
+    width: 64px; height: 64px;
+    background: rgba(0,212,170,0.08);
+    border: 1px solid rgba(0,212,170,0.2);
+    border-radius: 16px;
+    display: grid;
+    place-items: center;
+    margin-bottom: 8px;
+  }
+  .welcome h2 {
+    font-family: var(--sans);
+    font-size: 22px;
+    font-weight: 800;
+    text-align: center;
+    color: var(--text);
+  }
+  .welcome p {
+    color: var(--muted);
+    text-align: center;
+    max-width: 380px;
+    line-height: 1.7;
+    font-size: 12px;
+  }
+
+  /* Flow steps */
+  .flow-steps {
+    display: flex;
+    gap: 0;
+    margin-top: 8px;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  .flow-step {
+    display: flex;
+    align-items: center;
+    gap: 0;
+  }
+  .flow-step-label {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 4px 10px;
+    font-size: 10px;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .flow-arrow {
+    color: var(--border2);
+    font-size: 14px;
+    padding: 0 4px;
+  }
+
+  /* Progress bar area */
+  .progress-bar-wrap {
+    padding: 12px 20px;
+    border-top: 1px solid var(--border);
+    background: var(--surface);
+    flex-shrink: 0;
+  }
+  .progress-meta {
+    display: flex;
+    justify-content: space-between;
+    font-size: 10px;
+    color: var(--muted);
+    margin-bottom: 6px;
+  }
+  .progress-bar {
+    height: 3px;
+    background: var(--border);
+    border-radius: 2px;
+    overflow: hidden;
+  }
+  .progress-fill {
+    height: 100%;
+    background: linear-gradient(90deg, var(--accent), var(--accent2));
+    border-radius: 2px;
+    transition: width 0.5s ease;
+    width: 0%;
+  }
+  .progress-fill.indeterminate {
+    width: 30% !important;
+    animation: indeterminate 1.4s ease-in-out infinite;
+  }
+  @keyframes indeterminate {
+    0%   { transform: translateX(-100%); }
+    100% { transform: translateX(430%); }
+  }
+
+  /* Metrics panel */
+  .metrics-panel {
+    padding: 16px 20px;
+    border-top: 1px solid var(--border);
+    background: var(--surface);
+    flex-shrink: 0;
+    display: none;
+  }
+  .metrics-panel.show { display: block; }
+  .metrics-title { font-size: 10px; letter-spacing: 1px; text-transform: uppercase; color: var(--muted); margin-bottom: 10px; }
+  .metrics-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  .metric-box {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 8px 10px;
+  }
+  .metric-val { font-size: 14px; color: var(--accent); font-weight: 600; }
+  .metric-label { font-size: 9px; color: var(--muted); margin-top: 2px; text-transform: uppercase; letter-spacing: 0.5px; }
+
+  /* Scrollbar global */
+  * { scrollbar-width: thin; scrollbar-color: var(--border2) transparent; }
+
+  /* Responsive */
+  @media (max-width: 900px) {
+    .layout { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+    .left-panel { max-height: 55vh; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">
+    <div class="logo-chip">
+      <svg viewBox="0 0 24 24"><path d="M2 9V7l8-5 8 5v2H2zm0 2h20v2H2v-2zm0 4h20v2H2v-2zm0 4h20v2H2v-2z"/></svg>
+    </div>
+    <span class="logo-text">RTL<span class="logo-sub">2GDS</span></span>
+    <span style="color:var(--muted);font-size:11px;font-family:var(--mono)">· OpenLane Flow</span>
+  </div>
+  <div class="header-right">
+    <div class="status-dot"></div>
+    <span>Server running on localhost:5000</span>
+    <span style="color:var(--border2)">|</span>
+    <span>sky130A PDK</span>
+  </div>
+</header>
+
+<div class="layout">
+
+  <!-- LEFT PANEL -->
+  <div class="left-panel">
+    <div class="panel-tabs">
+      <div class="tab active" onclick="switchTab('submit')">Submit Design</div>
+      <div class="tab" onclick="switchTab('jobs')">Jobs <span id="job-count" style="background:var(--border2);border-radius:10px;padding:1px 6px;font-size:9px;margin-left:4px">0</span></div>
+    </div>
+
+    <!-- SUBMIT TAB -->
+    <div class="tab-content active" id="tab-submit">
+      <div class="field">
+        <label>Design Name <span>*</span></label>
+        <input type="text" id="design-name" placeholder="e.g. my_xor" value="my_xor"/>
+      </div>
+
+      <div class="field">
+        <label>Verilog Code <span>*</span></label>
+        <div class="examples-label">Quick examples →</div>
+        <div class="example-chips">
+          <div class="chip" onclick="loadExample('xor')">XOR Gate</div>
+          <div class="chip" onclick="loadExample('and')">AND Gate</div>
+          <div class="chip" onclick="loadExample('mux')">2:1 MUX</div>
+          <div class="chip" onclick="loadExample('counter')">Counter</div>
+        </div>
+        <textarea class="verilog-editor" id="verilog-code" spellcheck="false" placeholder="// Write your Verilog module here...
+module my_design (
+    input wire a,
+    output wire y
+);
+    assign y = a;
+endmodule"></textarea>
+      </div>
+
+      <div class="row-2">
+        <div class="field">
+          <label>Clock Port</label>
+          <input type="text" id="clock-port" placeholder="clk (leave blank if none)"/>
+        </div>
+        <div class="field">
+          <label>FP Core Util %</label>
+          <input type="number" id="fp-util" value="5" min="1" max="80"/>
+        </div>
+      </div>
+
+      <div class="row-2">
+        <div class="field">
+          <label>PL Target Density</label>
+          <input type="number" id="pl-density" value="0.3" min="0.1" max="0.9" step="0.05"/>
+        </div>
+        <div class="field">
+          <label>Die Area (μm)</label>
+          <input type="text" id="die-area" value="0 0 100 100"/>
+        </div>
+      </div>
+
+      <button class="btn-run" id="run-btn" onclick="submitDesign()">
+        <div class="spinner"></div>
+        <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" id="run-icon"><polygon points="5,3 19,12 5,21"/></svg>
+        Run RTL → GDS Flow
+      </button>
+    </div>
+
+    <!-- JOBS TAB -->
+    <div class="tab-content" id="tab-jobs">
+      <div class="jobs-list" id="jobs-list">
+        <div class="empty-jobs">
+          No runs yet.<br/>Submit a design to get started.
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- RIGHT PANEL -->
+  <div class="right-panel" id="right-panel">
+
+    <!-- Welcome state -->
+    <div class="welcome" id="welcome-screen">
+      <div class="welcome-chip">
+        <svg width="28" height="28" fill="none" stroke="#00d4aa" stroke-width="1.5" viewBox="0 0 24 24">
+          <rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>
+          <path d="M7 8l3 3-3 3M13 14h4"/>
+        </svg>
+      </div>
+      <h2>RTL to GDS Design Flow</h2>
+      <p>Submit any Verilog design and watch OpenLane automatically synthesize, place, route, and generate your GDSII layout file using the sky130A PDK.</p>
+      <div class="flow-steps">
+        <div class="flow-step"><div class="flow-step-label">Verilog RTL</div><div class="flow-arrow">→</div></div>
+        <div class="flow-step"><div class="flow-step-label">Synthesis</div><div class="flow-arrow">→</div></div>
+        <div class="flow-step"><div class="flow-step-label">Floorplan</div><div class="flow-arrow">→</div></div>
+        <div class="flow-step"><div class="flow-step-label">Placement</div><div class="flow-arrow">→</div></div>
+        <div class="flow-step"><div class="flow-step-label">Routing</div><div class="flow-arrow">→</div></div>
+        <div class="flow-step"><div class="flow-step-label">GDSII</div></div>
+      </div>
+    </div>
+
+    <!-- Output state -->
+    <div id="output-screen" style="display:none;flex:1;display:none;flex-direction:column;overflow:hidden;">
+      <div class="output-header">
+        <div class="output-title">
+          <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/></svg>
+          Terminal Output
+          <span class="design-badge" id="output-design-name">—</span>
+          <span id="status-badge" class="job-badge running" style="display:none"></span>
+        </div>
+        <div class="output-actions">
+          <button class="btn-sm" onclick="scrollToBottom()">↓ Bottom</button>
+          <button class="btn-sm" onclick="copyLog()">Copy Log</button>
+          <button class="btn-sm accent" id="klayout-btn" style="display:none" onclick="showKlayoutCmd()">Open in KLayout</button>
+        </div>
+      </div>
+
+      <div class="log-area" id="log-area"></div>
+
+      <div class="progress-bar-wrap" id="progress-wrap">
+        <div class="progress-meta">
+          <span id="progress-label">Initializing...</span>
+          <span id="step-counter">—</span>
+        </div>
+        <div class="progress-bar">
+          <div class="progress-fill indeterminate" id="progress-fill"></div>
+        </div>
+      </div>
+
+      <div class="metrics-panel" id="metrics-panel">
+        <div class="metrics-title">Final Metrics</div>
+        <div class="metrics-grid" id="metrics-grid"></div>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<!-- KLayout command modal -->
+<div id="klayout-modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.7);z-index:500;display:none;align-items:center;justify-content:center;">
+  <div style="background:var(--panel);border:1px solid var(--border2);border-radius:12px;padding:24px;max-width:560px;width:90%;position:relative;">
+    <div style="font-family:var(--sans);font-weight:700;font-size:16px;margin-bottom:8px;color:var(--text)">Open in KLayout</div>
+    <p style="color:var(--muted);font-size:12px;margin-bottom:16px;line-height:1.6">Run this command in your WSL2 terminal to view the GDS layout:</p>
+    <div style="background:#0d1117;border:1px solid var(--border);border-radius:6px;padding:12px;font-family:var(--mono);font-size:12px;color:var(--accent);word-break:break-all;" id="klayout-cmd-text">—</div>
+    <div style="display:flex;gap:8px;margin-top:16px;justify-content:flex-end;">
+      <button class="btn-sm" onclick="copyKlayoutCmd()">Copy Command</button>
+      <button class="btn-sm" onclick="closeModal()">Close</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const API = 'http://localhost:5000/api';
+let currentJobId = null;
+let pollInterval = null;
+let allJobs = [];
+
+// ── EXAMPLES ─────────────────────────────────────────────
+const EXAMPLES = {
+  xor: {
+    name: 'my_xor',
+    clk: '',
+    code: `module my_xor (
+    input  wire a,
+    input  wire b,
+    output wire y
+);
+    assign y = a ^ b;
+endmodule`
+  },
+  and: {
+    name: 'my_and',
+    clk: '',
+    code: `module my_and (
+    input  wire a,
+    input  wire b,
+    output wire y
+);
+    assign y = a & b;
+endmodule`
+  },
+  mux: {
+    name: 'my_mux',
+    clk: '',
+    code: `module my_mux (
+    input  wire a,
+    input  wire b,
+    input  wire sel,
+    output wire y
+);
+    assign y = sel ? b : a;
+endmodule`
+  },
+  counter: {
+    name: 'my_counter',
+    clk: 'clk',
+    code: `module my_counter (
+    input  wire       clk,
+    input  wire       rst,
+    output reg  [3:0] count
+);
+    always @(posedge clk or posedge rst) begin
+        if (rst)
+            count <= 4'b0000;
+        else
+            count <= count + 1;
+    end
+endmodule`
+  }
+};
+
+function loadExample(key) {
+  const ex = EXAMPLES[key];
+  document.getElementById('design-name').value = ex.name;
+  document.getElementById('verilog-code').value = ex.code;
+  document.getElementById('clock-port').value = ex.clk;
+}
+
+// ── TABS ──────────────────────────────────────────────────
+function switchTab(name) {
+  document.querySelectorAll('.tab').forEach((t,i) => {
+    t.classList.toggle('active', ['submit','jobs'][i] === name);
+  });
+  document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+  document.getElementById('tab-'+name).classList.add('active');
+  if (name === 'jobs') refreshJobs();
+}
+
+// ── SUBMIT ────────────────────────────────────────────────
+async function submitDesign() {
+  const btn = document.getElementById('run-btn');
+  const designName = document.getElementById('design-name').value.trim();
+  const verilogCode = document.getElementById('verilog-code').value.trim();
+  const clockPort = document.getElementById('clock-port').value.trim() || null;
+  const dieArea = document.getElementById('die-area').value.trim();
+  const fpUtil = parseInt(document.getElementById('fp-util').value);
+  const plDensity = parseFloat(document.getElementById('pl-density').value);
+
+  if (!designName || !verilogCode) {
+    alert('Please enter a design name and Verilog code.');
+    return;
+  }
+
+  btn.disabled = true;
+  btn.classList.add('loading');
+  document.getElementById('run-icon').style.display = 'none';
+
+  try {
+    const res = await fetch(`${API}/run`, {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({
+        design_name: designName,
+        verilog_code: verilogCode,
+        clock_port: clockPort,
+        die_area: dieArea,
+        fp_core_util: fpUtil,
+        pl_target_density: plDensity
+      })
+    });
+    const data = await res.json();
+    if (data.error) { alert(data.error); return; }
+
+    currentJobId = data.job_id;
+    showOutputScreen(designName);
+    startPolling(data.job_id);
+    switchTab('jobs');
+    setTimeout(() => switchTab('submit'), 100);
+
+  } catch(e) {
+    alert('Cannot reach server. Make sure app.py is running on localhost:5000.\n\nRun: python3 app.py');
+  } finally {
+    btn.disabled = false;
+    btn.classList.remove('loading');
+    document.getElementById('run-icon').style.display = '';
+  }
+}
+
+// ── OUTPUT SCREEN ─────────────────────────────────────────
+function showOutputScreen(designName) {
+  document.getElementById('welcome-screen').style.display = 'none';
+  const out = document.getElementById('output-screen');
+  out.style.display = 'flex';
+  document.getElementById('output-design-name').textContent = designName;
+  document.getElementById('log-area').textContent = '';
+  document.getElementById('status-badge').style.display = '';
+  document.getElementById('status-badge').textContent = 'RUNNING';
+  document.getElementById('status-badge').className = 'job-badge running';
+  document.getElementById('klayout-btn').style.display = 'none';
+  document.getElementById('metrics-panel').classList.remove('show');
+
+  const pf = document.getElementById('progress-fill');
+  pf.classList.add('indeterminate');
+  pf.style.width = '0%';
+  document.getElementById('progress-label').textContent = 'Starting flow...';
+  document.getElementById('step-counter').textContent = '—';
+}
+
+// ── POLLING ───────────────────────────────────────────────
+function startPolling(jobId) {
+  if (pollInterval) clearInterval(pollInterval);
+  pollInterval = setInterval(() => pollStatus(jobId), 1200);
+}
+
+async function pollStatus(jobId) {
+  try {
+    const res = await fetch(`${API}/status/${jobId}`);
+    const data = await res.json();
+    updateOutput(data);
+    updateJobsList();
+    if (data.status === 'done' || data.status === 'error') {
+      clearInterval(pollInterval);
+      pollInterval = null;
+    }
+  } catch(e) {}
+}
+
+function updateOutput(data) {
+  const logArea = document.getElementById('log-area');
+  const lines = (data.log || '').split('\n');
+  let html = '';
+  let stepCount = 0;
+  let maxStep = 0;
+
+  lines.forEach(line => {
+    let cls = 'info';
+    if (line.includes('[SUCCESS]')) cls = 'success';
+    else if (line.includes('[WARNING]')) cls = 'warning';
+    else if (line.includes('[ERROR]') || line.includes('Error')) cls = 'error';
+    else if (/\[STEP \d+\]/.test(line)) {
+      cls = 'step';
+      const m = line.match(/\[STEP (\d+)\]/);
+      if (m) { stepCount = parseInt(m[1]); if (stepCount > maxStep) maxStep = stepCount; }
+    }
+    else if (line.includes('OpenLane Container')) cls = 'prompt';
+    else if (line.includes('OpenLane v')) cls = 'flow-start';
+    html += `<span class="log-line ${cls}">${escapeHtml(line)}</span>\n`;
+  });
+
+  logArea.innerHTML = html;
+  logArea.scrollTop = logArea.scrollHeight;
+
+  // Progress
+  const pf = document.getElementById('progress-fill');
+  if (stepCount > 0) {
+    pf.classList.remove('indeterminate');
+    const pct = Math.min(Math.round((stepCount / 42) * 100), 100);
+    pf.style.width = pct + '%';
+    document.getElementById('step-counter').textContent = `Step ${stepCount} / 42`;
+    document.getElementById('progress-label').textContent = getStepName(stepCount);
+  }
+
+  // Status badge
+  const badge = document.getElementById('status-badge');
+  if (data.status === 'done') {
+    pf.classList.remove('indeterminate');
+    if (data.success) {
+      pf.style.width = '100%';
+      badge.textContent = 'SUCCESS';
+      badge.className = 'job-badge success';
+      document.getElementById('progress-label').textContent = 'Flow complete ✓';
+      document.getElementById('step-counter').textContent = '42 / 42';
+    } else {
+      badge.textContent = 'FAILED';
+      badge.className = 'job-badge fail';
+      document.getElementById('progress-label').textContent = 'Flow failed';
+    }
+    if (data.has_gds) {
+      document.getElementById('klayout-btn').style.display = '';
+      document.getElementById('klayout-cmd-text').textContent =
+        `klayout designs/${data.design_name}/runs/*/results/final/gds/${data.design_name}.gds`;
+    }
+    if (data.metrics) showMetrics(data.metrics);
+  } else if (data.status === 'error') {
+    badge.textContent = 'ERROR';
+    badge.className = 'job-badge error';
+    pf.classList.remove('indeterminate');
+    document.getElementById('progress-label').textContent = 'Server error';
+  }
+}
+
+function getStepName(step) {
+  const names = {
+    1:'Synthesis',2:'STA (post-synth)',3:'Initial Floorplan',4:'IO Placement',
+    5:'Tap/Decap Insertion',6:'PDN Generation',7:'Global Placement',8:'STA (post-GPL)',
+    9:'Placement Resizer',10:'Detailed Placement',11:'STA (post-DPL)',12:'Clock Tree Synthesis',
+    13:'STA (post-CTS)',14:'Placement Resizer Timing',15:'Global Routing Resizer Design',
+    16:'STA (routing)',17:'Global Routing Resizer Timing',18:'STA',19:'Global Routing',
+    20:'Antenna Repair',21:'STA (post-GRT)',22:'Fill Insertion',23:'Detailed Routing',
+    24:'Wire Length Check',25:'SPEF Extraction (min)',26:'Multi-Corner STA (min)',
+    27:'SPEF Extraction (max)',28:'Multi-Corner STA (max)',29:'SPEF Extraction (nom)',
+    30:'Multi-Corner STA (nom)',31:'Single-Corner STA',32:'IR Drop Report',
+    33:'Magic GDSII Stream',34:'KLayout GDSII Stream',35:'XOR Check',36:'Magic SPICE Export',
+    37:'Powered Verilog',38:'Verilog',39:'LVS',40:'Magic DRC',41:'Antenna Rule Check',42:'ERC'
+  };
+  return names[step] || `Step ${step}`;
+}
+
+function showMetrics(csv) {
+  const lines = csv.trim().split('\n');
+  if (lines.length < 2) return;
+  const headers = lines[0].split(',');
+  const values = lines[1].split(',');
+  const interesting = ['wire__length', 'design__instance__count', 'timing__setup__ws', 'power__total'];
+  const labels = {'wire__length':'Wire Length','design__instance__count':'Cell Count','timing__setup__ws':'Setup WS','power__total':'Total Power'};
+
+  let html = '';
+  headers.forEach((h, i) => {
+    if (interesting.includes(h.trim())) {
+      const val = values[i] ? parseFloat(values[i]).toFixed(3) : '—';
+      html += `<div class="metric-box"><div class="metric-val">${val}</div><div class="metric-label">${labels[h.trim()] || h.trim()}</div></div>`;
+    }
+  });
+  if (html) {
+    document.getElementById('metrics-grid').innerHTML = html;
+    document.getElementById('metrics-panel').classList.add('show');
+  }
+}
+
+// ── JOBS LIST ─────────────────────────────────────────────
+async function refreshJobs() {
+  try {
+    const res = await fetch(`${API}/jobs`);
+    const jobs = await res.json();
+    allJobs = jobs;
+    renderJobs(jobs);
+    document.getElementById('job-count').textContent = jobs.length;
+  } catch(e) {}
+}
+
+function renderJobs(jobs) {
+  const list = document.getElementById('jobs-list');
+  if (!jobs.length) {
+    list.innerHTML = '<div class="empty-jobs">No runs yet.<br/>Submit a design to get started.</div>';
+    return;
+  }
+  list.innerHTML = jobs.map(j => {
+    const iconCls = j.status === 'running' ? 'running' : (j.status === 'done' ? (j.success ? 'done success' : 'done fail') : 'error');
+    const badgeCls = j.status === 'running' ? 'running' : (j.status === 'done' ? (j.success ? 'success' : 'fail') : 'error');
+    const badgeText = j.status === 'running' ? 'Running' : (j.status === 'done' ? (j.success ? 'Success' : 'Failed') : 'Error');
+    return `<div class="job-card ${j.job_id === currentJobId ? 'selected' : ''}" onclick="selectJob('${j.job_id}','${j.design_name}')">
+      <div class="job-status-icon ${iconCls}"></div>
+      <div class="job-info">
+        <div class="job-name">${j.design_name}</div>
+        <div class="job-meta">ID: ${j.job_id}</div>
+      </div>
+      <div class="job-badge ${badgeCls}">${badgeText}</div>
+    </div>`;
+  }).join('');
+}
+
+function updateJobsList() {
+  refreshJobs();
+}
+
+function selectJob(jobId, designName) {
+  currentJobId = jobId;
+  showOutputScreen(designName);
+  startPolling(jobId);
+  document.querySelectorAll('.job-card').forEach(c => c.classList.remove('selected'));
+}
+
+// ── UTILS ─────────────────────────────────────────────────
+function escapeHtml(s) {
+  return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+function scrollToBottom() {
+  const la = document.getElementById('log-area');
+  la.scrollTop = la.scrollHeight;
+}
+function copyLog() {
+  navigator.clipboard.writeText(document.getElementById('log-area').innerText);
+}
+function showKlayoutCmd() {
+  document.getElementById('klayout-modal').style.display = 'flex';
+}
+function closeModal() {
+  document.getElementById('klayout-modal').style.display = 'none';
+}
+function copyKlayoutCmd() {
+  navigator.clipboard.writeText(document.getElementById('klayout-cmd-text').textContent);
+}
+
+// Load XOR example by default
+loadExample('xor');
+// Refresh jobs every 5s
+setInterval(refreshJobs, 5000);
+</script>
+</body>
+</html>
